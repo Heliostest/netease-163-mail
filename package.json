@@ -1,0 +1,42 @@
+{
+  "name": "netease-163-mail-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local MCP server (stdio) for NetEase 163 mail: read the inbox over IMAP, send over SMTP.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "main": "dist/index.js",
+  "bin": {
+    "netease-163-mail-mcp": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "start": "node dist/index.js",
+    "test": "npm run build && vitest run",
+    "test:watch": "vitest",
+    "verify:stdio": "node scripts/verify-stdio.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "html-to-text": "10.0.1",
+    "imapflow": "2.15.2",
+    "mailparser": "3.15.9",
+    "nodemailer": "11.1.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/html-to-text": "^9.0.4",
+    "@types/node": "^24.0.0",
+    "@types/nodemailer": "^8.0.0",
+    "selfsigned": "5.5.0",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
+  }
+}

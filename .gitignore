@@ -1,0 +1,9 @@
+node_modules/
+dist/
+downloads/
+*.log
+.env
+.env.*
+
+opencode-run.jsonl
+opencode-run.err
