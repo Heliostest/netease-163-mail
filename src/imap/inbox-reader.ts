@@ -24,6 +24,7 @@ export const IMAP_ID_FIELDS = {
 const UNSAFE_LOGIN = /unsafe\s*login|不安全登录/i;
 const AUTH_FAILURE = /authentication\s*failed|invalid credentials|login failed|登录失败|密码错误|授权码/i;
 const TLS_FAILURE = /certificate|self[- ]signed|unable to verify/i;
+const STARTTLS_FAILURE = /starttls/i;
 const NETWORK_CODES = new Set([
   'ECONNREFUSED',
   'ENOTFOUND',
@@ -43,26 +44,36 @@ type ImapErrorShape = {
   responseText?: string;
   response?: unknown;
   authenticationFailed?: boolean;
+  tlsFailed?: boolean;
 };
 
 type InternalRunner = {
   run?: (command: string, ...args: unknown[]) => Promise<unknown>;
 };
 
-export function buildImapClientOptions(endpoint: EndpointConfig, email: string, authCode: string): ImapFlowOptions {
+export function buildImapClientOptions(
+  endpoint: EndpointConfig,
+  user: string,
+  password: string,
+  overrides: Partial<ImapFlowOptions> = {},
+): ImapFlowOptions {
   return {
     host: endpoint.host,
     port: endpoint.port,
     secure: endpoint.secure,
-    auth: { user: email, pass: authCode },
+    auth: { user, pass: password },
     clientInfo: { ...IMAP_ID_FIELDS },
     logger: false,
     disableCompression: true,
     disableAutoEnable: true,
     disableAutoIdle: true,
+    // Never send credentials over an unencrypted connection: without implicit TLS the session
+    // must be upgraded with STARTTLS or the connection fails.
+    doSTARTTLS: !endpoint.secure,
     connectionTimeout: 20_000,
     greetingTimeout: 15_000,
     socketTimeout: 60_000,
+    ...overrides,
   };
 }
 
@@ -79,22 +90,32 @@ export function mapImapError(error: unknown, endpoint: EndpointConfig): MailMcpE
   if (UNSAFE_LOGIN.test(text)) {
     return new MailMcpError(
       'UNSAFE_LOGIN',
-      `163 rejected the IMAP session with "Unsafe Login" (${where}). The server requires the IMAP ID command after login; ` +
-        'this client sends ID whenever the server advertises the ID capability. Check that IMAP is enabled for the account in ' +
-        `163 webmail (设置 → POP3/SMTP/IMAP) and that ${ENV_VARS.authCode} is the client authorization code (客户端授权码).`,
+      `The IMAP server ${where} rejected the session with "Unsafe Login". Some providers (for example NetEase 163) ` +
+        'require the IMAP ID command after login; this client sends ID whenever the server advertises the ID capability. ' +
+        `Check that IMAP is enabled for the account and that ${ENV_VARS.password} is the client authorization code or ` +
+        'app password (163: 客户端授权码), not the webmail password.',
       { cause: error },
     );
   }
   if (err.authenticationFailed || err.name === 'AuthenticationFailure' || AUTH_FAILURE.test(text)) {
     return new MailMcpError(
       'IMAP_AUTH',
-      `IMAP login was rejected by ${where}. Use the 163 client authorization code (客户端授权码) as ${ENV_VARS.authCode}, ` +
-        'not the webmail password, and make sure IMAP is enabled in 163 webmail (设置 → POP3/SMTP/IMAP).',
+      `IMAP login was rejected by ${where}. Check ${ENV_VARS.email} and ${ENV_VARS.password}: use the mailbox password, ` +
+        'client authorization code or app password (163: 客户端授权码) instead of the webmail password where the provider ' +
+        'requires it, and make sure IMAP is enabled for the account.',
       { cause: error },
     );
   }
   if (TIMEOUT_CODES.has(code)) {
     return new MailMcpError('IMAP_TIMEOUT', `The IMAP connection to ${where} timed out (${code}).`, { cause: error });
+  }
+  if (err.tlsFailed === true || STARTTLS_FAILURE.test(text)) {
+    return new MailMcpError(
+      'IMAP_CONNECTION',
+      `The IMAP connection to ${where} could not be protected with TLS (STARTTLS). Credentials are never sent over an ` +
+        `unencrypted connection; check ${ENV_VARS.imapHost} / ${ENV_VARS.imapPort} / ${ENV_VARS.imapTls}.`,
+      { cause: error },
+    );
   }
   if (TLS_FAILURE.test(text)) {
     return new MailMcpError('IMAP_CONNECTION', `TLS certificate verification failed for ${where}.`, { cause: error });
@@ -174,8 +195,8 @@ export class ImapInboxReader implements InboxReader {
     private readonly endpoint: EndpointConfig,
   ) {}
 
-  static async connect(config: MailConfig): Promise<ImapInboxReader> {
-    const client = new ImapFlow(buildImapClientOptions(config.imap, config.email, config.authCode));
+  static async connect(config: MailConfig, overrides: Partial<ImapFlowOptions> = {}): Promise<ImapInboxReader> {
+    const client = new ImapFlow(buildImapClientOptions(config.imap, config.email, config.password, overrides));
     try {
       await client.connect();
       await sendIdAfterLogin(client);

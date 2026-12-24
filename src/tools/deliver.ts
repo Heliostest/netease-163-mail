@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ENV_VARS } from '../config.js';
 import { MailMcpError } from '../errors.js';
 import { composeMail, extractMimeHeaders, renderMime, type ComposeInput } from '../mail/compose.js';
 import { jsonResult, type ToolDeps } from './common.js';
@@ -42,8 +43,10 @@ export function assertSendAllowed(flags: SendFlags): void {
   }
 }
 
+export type DraftInput = Omit<ComposeInput, 'from' | 'fromName'>;
+
 export async function deliverDraft(
-  draft: Omit<ComposeInput, 'from'>,
+  draft: DraftInput,
   flags: SendFlags,
   deps: ToolDeps,
   extra: Record<string, unknown> = {},
@@ -51,7 +54,17 @@ export async function deliverDraft(
   assertSendAllowed(flags);
 
   const config = deps.getConfig();
-  const composed = await composeMail({ ...draft, from: config.email });
+  if (!config.fromAddress) {
+    throw new MailMcpError(
+      'CONFIG',
+      `${ENV_VARS.email} must be a full email address to send mail; it is currently a plain login username.`,
+    );
+  }
+  const composed = await composeMail({
+    ...draft,
+    from: config.fromAddress,
+    ...(config.fromName ? { fromName: config.fromName } : {}),
+  });
 
   if (flags.dry_run) {
     const raw = await renderMime(composed.mail);

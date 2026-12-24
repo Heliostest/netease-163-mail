@@ -47,7 +47,7 @@ export function registerListInboxTool(server: McpServer, deps: ToolDeps): void {
     {
       title: 'List inbox messages',
       description:
-        'List recent messages in the 163 mailbox INBOX, newest first. Each message summary contains uid, from, to, cc, ' +
+        'List recent messages in the mailbox INBOX, newest first. Each message summary contains uid, from, to, cc, ' +
         'subject, date, flags, seen, has_attachments and size. Use limit/offset to page and `since` to restrict by received ' +
         'date. Listing never marks messages as read. Pass a uid to read_message to read the full message.',
       inputSchema: listInboxInputSchema,

@@ -9,15 +9,18 @@ import type { MailSender, SendResult } from '../../src/smtp/sender.js';
 import type { ToolDeps } from '../../src/tools/common.js';
 
 export const TEST_EMAIL = 'tester@163.com';
-export const TEST_AUTH_CODE = 'test-auth-code-1234';
+export const TEST_PASSWORD = 'test-auth-code-1234';
 
 export function makeConfig(overrides: Partial<MailConfig> = {}): MailConfig {
   return {
     email: TEST_EMAIL,
-    authCode: TEST_AUTH_CODE,
+    fromAddress: TEST_EMAIL,
+    fromName: null,
+    password: TEST_PASSWORD,
+    provider: '163',
     imap: { host: '127.0.0.1', port: 1, secure: false },
     smtp: { host: '127.0.0.1', port: 1, secure: false },
-    attachmentDir: path.join(os.tmpdir(), 'netease-163-mail-tests'),
+    attachmentDir: path.join(os.tmpdir(), 'generic-imap-smtp-mail-tests'),
     ...overrides,
   };
 }

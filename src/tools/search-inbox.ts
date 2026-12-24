@@ -71,7 +71,7 @@ export function registerSearchInboxTool(server: McpServer, deps: ToolDeps): void
     {
       title: 'Search inbox',
       description:
-        'Search the 163 mailbox INBOX by sender, subject, free-text keyword and/or received date range. All supplied criteria ' +
+        'Search the mailbox INBOX by sender, subject, free-text keyword and/or received date range. All supplied criteria ' +
         'must match (AND). Returns the same summary fields as list_inbox_messages, newest first, plus the number of matches. ' +
         'Dates are calendar days in China Standard Time (UTC+8); `since` is inclusive and `before` is exclusive. Searching ' +
         'never marks messages as read.',

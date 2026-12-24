@@ -103,7 +103,7 @@ describe('stdio server', () => {
     const initialize = responses[0] as { id: number; result: { protocolVersion: string; serverInfo: { name: string }; capabilities: { tools?: unknown } } };
     expect(initialize.id).toBe(1);
     expect(typeof initialize.result.protocolVersion).toBe('string');
-    expect(initialize.result.serverInfo.name).toBe('netease-163-mail');
+    expect(initialize.result.serverInfo.name).toBe('generic-imap-smtp-mail');
     expect(initialize.result.capabilities.tools).toBeDefined();
 
     const tools = responses[1] as { id: number; result: { tools: { name: string; description: string }[] } };
@@ -127,7 +127,7 @@ describe('stdio server', () => {
   it('works with the official MCP client and fails tool calls clearly without credentials', async () => {
     const result = await probeStdioServer({ entry });
 
-    expect(result.serverInfo).toEqual({ name: 'netease-163-mail', version: '0.1.0' });
+    expect(result.serverInfo).toEqual({ name: 'generic-imap-smtp-mail', version: '0.2.0' });
     expect(result.tools.map((tool) => tool.name)).toEqual([
       'list_inbox_messages',
       'search_inbox',
@@ -138,19 +138,19 @@ describe('stdio server', () => {
     ]);
     expect(result.withoutCredentials.isError).toBe(true);
     expect(result.withoutCredentials.content[0]).toMatchObject({ type: 'text' });
-    expect((result.withoutCredentials.content[0] as { text: string }).text).toContain('NETEASE_163_EMAIL');
+    expect((result.withoutCredentials.content[0] as { text: string }).text).toContain('MAIL_EMAIL');
     expect(result.dryRun.isError).toBe(true);
   });
 
   it('starts with credentials present, keeps them out of stderr and never prints them', async () => {
-    const authCode = 'stdio-test-code-9876';
+    const password = 'stdio-test-code-9876';
     const result = await probeStdioServer({
       entry,
       env: {
-        NETEASE_163_EMAIL: 'tester@163.com',
-        NETEASE_163_AUTH_CODE: authCode,
-        NETEASE_163_IMAP_HOST: '127.0.0.1',
-        NETEASE_163_IMAP_PORT: '1',
+        MAIL_EMAIL: 'tester@163.com',
+        MAIL_PASSWORD: password,
+        MAIL_IMAP_HOST: '127.0.0.1',
+        MAIL_IMAP_PORT: '1',
       },
     });
 
@@ -158,8 +158,46 @@ describe('stdio server', () => {
     expect(result.withoutCredentials.isError).toBe(true);
     const text = (result.withoutCredentials.content[0] as { text: string }).text;
     expect(text).toContain('127.0.0.1:1');
-    expect(text).not.toContain(authCode);
-    expect(result.stderr).not.toContain(authCode);
+    expect(text).not.toContain(password);
+    expect(result.stderr).not.toContain(password);
     expect(result.stderr).toContain('ready on stdio');
+  });
+
+  it('still accepts the deprecated NETEASE_163_* names', async () => {
+    const password = 'stdio-legacy-code-4321';
+    const result = await probeStdioServer({
+      entry,
+      env: {
+        NETEASE_163_EMAIL: 'tester@163.com',
+        NETEASE_163_AUTH_CODE: password,
+        NETEASE_163_IMAP_HOST: '127.0.0.1',
+        NETEASE_163_IMAP_PORT: '1',
+      },
+    });
+
+    expect(result.tools).toHaveLength(6);
+    const text = (result.withoutCredentials.content[0] as { text: string }).text;
+    expect(text).toContain('127.0.0.1:1');
+    expect(text).not.toContain(password);
+    expect(result.stderr).not.toContain(password);
+  });
+
+  it('treats unsubstituted ${VAR} placeholders as unset', async () => {
+    const result = await probeStdioServer({
+      entry,
+      env: {
+        MAIL_EMAIL: '${MAIL_EMAIL}',
+        MAIL_PASSWORD: '${MAIL_PASSWORD}',
+        MAIL_PROVIDER: '${MAIL_PROVIDER}',
+        MAIL_IMAP_HOST: '${MAIL_IMAP_HOST}',
+      },
+    });
+
+    expect(result.serverInfo).toEqual({ name: 'generic-imap-smtp-mail', version: '0.2.0' });
+    expect(result.withoutCredentials.isError).toBe(true);
+    const text = (result.withoutCredentials.content[0] as { text: string }).text;
+    expect(text).toContain('MAIL_EMAIL');
+    expect(text).toContain('MAIL_PASSWORD');
+    expect(text).not.toContain('${MAIL_EMAIL}');
   });
 });

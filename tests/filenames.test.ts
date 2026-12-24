@@ -95,7 +95,7 @@ describe('saveFileInDir', () => {
   let dir: string;
 
   beforeEach(async () => {
-    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'netease-163-storage-'));
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'generic-mail-storage-'));
   });
 
   afterEach(async () => {

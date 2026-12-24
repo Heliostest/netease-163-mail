@@ -1,4 +1,6 @@
 import net from 'node:net';
+import tls from 'node:tls';
+import selfsigned from 'selfsigned';
 import { parseHeaderBlock } from '../../src/mail/headers.js';
 
 export interface FakeMessage {
@@ -16,6 +18,8 @@ export interface FakeImapOptions {
   login?: { status: 'OK' | 'NO'; text: string };
   idResponse?: 'ok' | 'refuse' | 'silent';
   searchRefuse?: string;
+  /** Advertise STARTTLS and upgrade the connection when the client asks for it (default true). */
+  startTls?: boolean;
 }
 
 export interface LoggedCommand {
@@ -40,7 +44,7 @@ interface PreparedMessage {
   searchText: string;
 }
 
-const DEFAULT_CAPABILITIES = ['IMAP4rev1', 'ID', 'NAMESPACE', 'UIDPLUS', 'MOVE', 'UNSELECT', 'LITERAL+', 'CHILDREN'];
+const DEFAULT_CAPABILITIES = ['IMAP4rev1', 'ID', 'NAMESPACE', 'UIDPLUS', 'MOVE', 'UNSELECT', 'LITERAL+', 'CHILDREN', 'STARTTLS'];
 const DEFAULT_INTERNAL_DATE = '01-Jan-2024 10:00:00 +0800';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -195,14 +199,17 @@ export class FakeImapServer {
   readonly commands: LoggedCommand[] = [];
   readonly idCommands: Record<string, string>[] = [];
   loginCredentials: { user: string; pass: string } | null = null;
+  /** Number of connections that completed a STARTTLS upgrade. */
+  startTlsUpgrades = 0;
 
-  private readonly sockets = new Set<net.Socket>();
+  private readonly sockets = new Set<net.Socket | tls.TLSSocket>();
 
   private constructor(
     private readonly server: net.Server,
     readonly port: number,
     private readonly options: FakeImapOptions,
     private readonly messages: PreparedMessage[],
+    private readonly credentials: { key: string; cert: string } | null,
   ) {}
 
   static async start(options: FakeImapOptions = {}): Promise<FakeImapServer> {
@@ -240,7 +247,18 @@ export class FakeImapServer {
       throw new Error('Fake IMAP server did not bind a TCP port');
     }
 
-    const fake = new FakeImapServer(server, address.port, options, prepared);
+    let credentials: { key: string; cert: string } | null = null;
+    if (options.startTls !== false) {
+      const pems = await selfsigned.generate([{ name: 'commonName', value: 'localhost' }], {
+        notAfterDate: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        keySize: 2048,
+        algorithm: 'sha256',
+        extensions: [{ name: 'subjectAltName', altNames: [{ type: 2, value: 'localhost' }, { type: 7, ip: '127.0.0.1' }] }],
+      });
+      credentials = { key: pems.private, cert: pems.cert };
+    }
+
+    const fake = new FakeImapServer(server, address.port, options, prepared, credentials);
     server.on('connection', (socket) => fake.handleConnection(socket));
     return fake;
   }
@@ -267,13 +285,66 @@ export class FakeImapServer {
     socket.on('error', () => socket.destroy());
 
     const capabilities = (this.options.capabilities ?? DEFAULT_CAPABILITIES).join(' ');
+    let channel: net.Socket | tls.TLSSocket = socket;
     let buffer = Buffer.alloc(0);
     let accumulated: string[] = [];
     let pendingLiteral: number | null = null;
     let idReceived = false;
 
     const send = (text: string): void => {
-      socket.write(text);
+      channel.write(text);
+    };
+
+    const onData = (chunk: Buffer): void => {
+      buffer = Buffer.concat([buffer, chunk]);
+      for (;;) {
+        if (pendingLiteral !== null) {
+          if (buffer.length < pendingLiteral) {
+            return;
+          }
+          accumulated.push(buffer.subarray(0, pendingLiteral).toString('utf8'));
+          buffer = buffer.subarray(pendingLiteral);
+          pendingLiteral = null;
+          continue;
+        }
+        const index = buffer.indexOf('\r\n');
+        if (index === -1) {
+          return;
+        }
+        const line = buffer.subarray(0, index).toString('utf8');
+        buffer = buffer.subarray(index + 2);
+        const { tokens, literalSize } = tokenizeLine(line);
+        accumulated = [...accumulated, ...tokens];
+        if (literalSize !== null) {
+          pendingLiteral = literalSize;
+          continue;
+        }
+        const command = accumulated;
+        accumulated = [];
+        if (command.length > 0) {
+          handleCommand(command);
+        }
+      }
+    };
+
+    const upgradeToTls = (): void => {
+      const credentials = this.credentials;
+      if (!credentials) {
+        return;
+      }
+      // Nothing may be written in cleartext after the tagged OK, and the plain socket must stop
+      // feeding the line parser before the TLS handshake starts.
+      socket.removeListener('data', onData);
+      buffer = Buffer.alloc(0);
+      accumulated = [];
+      pendingLiteral = null;
+      const secure = new tls.TLSSocket(socket, { isServer: true, key: credentials.key, cert: credentials.cert });
+      secure.on('close', () => this.sockets.delete(secure));
+      secure.on('error', () => secure.destroy());
+      secure.on('data', onData);
+      channel = secure;
+      this.sockets.add(secure);
+      this.startTlsUpgrades += 1;
     };
 
     const handleCommand = (tokens: string[]): void => {
@@ -289,6 +360,15 @@ export class FakeImapServer {
         case 'CAPABILITY':
           send(`* CAPABILITY ${capabilities}\r\n${tag} OK CAPABILITY completed\r\n`);
           return;
+        case 'STARTTLS': {
+          if (!this.credentials) {
+            send(`${tag} NO STARTTLS not supported\r\n`);
+            return;
+          }
+          send(`${tag} OK Begin TLS negotiation now\r\n`);
+          upgradeToTls();
+          return;
+        }
         case 'ID': {
           const text = actualArgs.join(' ');
           const values = text.includes('"') ? extractQuotedStrings(text) : actualArgs.filter((token) => token !== '(' && token !== ')');
@@ -359,7 +439,7 @@ export class FakeImapServer {
         }
         case 'LOGOUT':
           send(`* BYE Logging out\r\n${tag} OK LOGOUT completed\r\n`);
-          socket.end();
+          channel.end();
           return;
         case 'NOOP':
           send(`${tag} OK NOOP completed\r\n`);
@@ -369,37 +449,7 @@ export class FakeImapServer {
       }
     };
 
-    socket.on('data', (chunk: Buffer) => {
-      buffer = Buffer.concat([buffer, chunk]);
-      for (;;) {
-        if (pendingLiteral !== null) {
-          if (buffer.length < pendingLiteral) {
-            return;
-          }
-          accumulated.push(buffer.subarray(0, pendingLiteral).toString('utf8'));
-          buffer = buffer.subarray(pendingLiteral);
-          pendingLiteral = null;
-          continue;
-        }
-        const index = buffer.indexOf('\r\n');
-        if (index === -1) {
-          return;
-        }
-        const line = buffer.subarray(0, index).toString('utf8');
-        buffer = buffer.subarray(index + 2);
-        const { tokens, literalSize } = tokenizeLine(line);
-        accumulated = [...accumulated, ...tokens];
-        if (literalSize !== null) {
-          pendingLiteral = literalSize;
-          continue;
-        }
-        const command = accumulated;
-        accumulated = [];
-        if (command.length > 0) {
-          handleCommand(command);
-        }
-      }
-    });
+    socket.on('data', onData);
 
     send(`* OK [CAPABILITY ${capabilities}] Fake IMAP ready\r\n`);
   }

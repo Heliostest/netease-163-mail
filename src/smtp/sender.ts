@@ -48,7 +48,9 @@ export function buildSmtpTransportOptions(config: MailConfig): SMTPTransport.Opt
     host: config.smtp.host,
     port: config.smtp.port,
     secure: config.smtp.secure,
-    auth: { user: config.email, pass: config.authCode },
+    auth: { user: config.email, pass: config.password },
+    // Without implicit TLS the session must be upgraded with STARTTLS: credentials are never
+    // sent over an unencrypted connection.
     requireTLS: !config.smtp.secure,
     connectionTimeout: 20_000,
     greetingTimeout: 20_000,
@@ -68,8 +70,9 @@ export function mapSmtpError(error: unknown, endpoint: EndpointConfig): MailMcpE
   if (err.code === 'EAUTH' || err.responseCode === 535 || err.responseCode === 534 || /auth\w*\s+(failed|rejected|denied)/i.test(text)) {
     return new MailMcpError(
       'SMTP_AUTH',
-      `SMTP login was rejected by ${where}. Use the 163 client authorization code (客户端授权码) as ${ENV_VARS.authCode}, ` +
-        'not the webmail password, and make sure SMTP is enabled in 163 webmail (设置 → POP3/SMTP/IMAP).',
+      `SMTP login was rejected by ${where}. Check ${ENV_VARS.email} and ${ENV_VARS.password}: use the mailbox password, ` +
+        'client authorization code or app password (163: 客户端授权码) instead of the webmail password where the provider ' +
+        'requires it, and make sure SMTP is enabled for the account.',
       { cause: error },
     );
   }
@@ -77,6 +80,14 @@ export function mapSmtpError(error: unknown, endpoint: EndpointConfig): MailMcpE
     return new MailMcpError(
       'SMTP_CONNECTION',
       `Cannot connect to the SMTP server ${where} (${err.code}). Check ${ENV_VARS.smtpHost} / ${ENV_VARS.smtpPort} and the network.`,
+      { cause: error },
+    );
+  }
+  if (/starttls/i.test(text)) {
+    return new MailMcpError(
+      'SMTP_CONNECTION',
+      `The SMTP connection to ${where} could not be protected with TLS (STARTTLS). Credentials are never sent over an ` +
+        `unencrypted connection; check ${ENV_VARS.smtpHost} / ${ENV_VARS.smtpPort} / ${ENV_VARS.smtpTls}.`,
       { cause: error },
     );
   }

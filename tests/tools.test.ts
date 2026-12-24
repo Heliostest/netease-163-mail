@@ -15,7 +15,7 @@ import { ALTERNATIVE_MESSAGE, ATTACHMENT_MESSAGE, PDF_BYTES, PLAIN_MESSAGE, TRAV
 import {
   MockReader,
   MockSender,
-  TEST_AUTH_CODE,
+  TEST_PASSWORD,
   TEST_EMAIL,
   makeConfig,
   makeDeps,
@@ -183,7 +183,7 @@ describe('download_attachment', () => {
   let dir: string;
 
   beforeEach(async () => {
-    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'netease-163-download-'));
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'generic-mail-download-'));
   });
 
   afterEach(async () => {
@@ -355,6 +355,25 @@ describe('send_email', () => {
     expect(body.draft.from).toBe(TEST_EMAIL);
   });
 
+  it('shows the configured display name in the draft', async () => {
+    const deps = makeDeps({ sender: new MockSender(), config: makeConfig({ fromName: 'Test User' }) });
+    const body = resultJson<{ draft: { from: string } }>(
+      await sendEmail({ ...draft, dry_run: true, confirm: false, include_raw_mime: false }, deps),
+    );
+    expect(body.draft.from).toBe(`Test User <${TEST_EMAIL}>`);
+  });
+
+  it('refuses to send when the login is not an email address', async () => {
+    const sender = new MockSender();
+    const deps = makeDeps({ sender, config: makeConfig({ email: 'plainuser', fromAddress: null }) });
+
+    await expect(sendEmail({ ...draft, dry_run: false, confirm: true, include_raw_mime: false }, deps)).rejects.toMatchObject({
+      code: 'CONFIG',
+    });
+    expect(sender.sent).toEqual([]);
+    expect(deps.senderCalls).toBe(0);
+  });
+
   it('validates the draft before connecting to SMTP', async () => {
     const sender = new MockSender();
     const deps = makeDeps({ sender });
@@ -441,9 +460,9 @@ describe('reply_email', () => {
 
 describe('guard', () => {
   it('turns thrown errors into error results and redacts secrets', async () => {
-    const deps = makeDeps({ secrets: [TEST_AUTH_CODE] });
+    const deps = makeDeps({ secrets: [TEST_PASSWORD] });
     const guarded = guard(deps, 'demo_tool', async () => {
-      throw new Error(`login failed for ${TEST_EMAIL} with code ${TEST_AUTH_CODE}`);
+      throw new Error(`login failed for ${TEST_EMAIL} with code ${TEST_PASSWORD}`);
     });
 
     const result = await guarded({});
@@ -451,10 +470,10 @@ describe('guard', () => {
 
     expect(result.isError).toBe(true);
     expect(text).toContain('[REDACTED]');
-    expect(text).not.toContain(TEST_AUTH_CODE);
+    expect(text).not.toContain(TEST_PASSWORD);
     expect(deps.logs).toHaveLength(1);
     expect(deps.logs[0]).toContain('demo_tool failed');
-    expect(deps.logs[0]).not.toContain(TEST_AUTH_CODE);
+    expect(deps.logs[0]).not.toContain(TEST_PASSWORD);
   });
 
   it('passes successful results through', async () => {

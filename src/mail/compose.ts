@@ -20,6 +20,7 @@ export interface ParsedAddress {
 
 export interface ComposeInput {
   from: string;
+  fromName?: string;
   to: string | string[];
   cc?: string | string[];
   bcc?: string | string[];
@@ -207,6 +208,15 @@ function makeMessageId(from: string): string {
   return `<${randomUUID()}@${domain}>`;
 }
 
+function quoteDisplayName(name: string): string {
+  return /[",<>@()[\]:;\\]/.test(name) ? `"${name.replace(/["\\]/g, '\\$&')}"` : name;
+}
+
+export function formatFromHeader(from: string, fromName?: string): string {
+  const name = (fromName ?? '').trim();
+  return name ? `${quoteDisplayName(name)} <${from}>` : from;
+}
+
 export async function composeMail(input: ComposeInput): Promise<ComposedMail> {
   const to = parseAddressList(input.to, 'to');
   if (to.length === 0) {
@@ -235,9 +245,13 @@ export async function composeMail(input: ComposeInput): Promise<ComposedMail> {
 
   const attachments = await prepareAttachments(input.attachments);
   const messageId = makeMessageId(input.from);
+  const fromName = (input.fromName ?? '').trim();
+  if (/[\r\n]/.test(fromName)) {
+    throw new MailMcpError('VALIDATION', 'fromName must not contain line breaks.');
+  }
 
   const mail: SendMailOptions = {
-    from: input.from,
+    from: fromName ? { name: fromName, address: input.from } : input.from,
     to: to.map((address) => ({ name: address.name, address: address.address })),
     subject,
     text: input.text,
@@ -263,7 +277,7 @@ export async function composeMail(input: ComposeInput): Promise<ComposedMail> {
   }
 
   const draft: DraftSummary = {
-    from: input.from,
+    from: formatFromHeader(input.from, fromName),
     to: to.map(formatAddress),
     cc: cc.map(formatAddress),
     bcc: bcc.map(formatAddress),

@@ -8,6 +8,7 @@ import {
   MAX_ATTACHMENT_COUNT,
   composeMail,
   extractMimeHeaders,
+  formatFromHeader,
   looksLikeSecretFile,
   parseAddressList,
   prepareAttachments,
@@ -115,6 +116,30 @@ describe('composeMail', () => {
     });
   });
 
+  it('uses the display name in the From header when one is given', async () => {
+    const composed = await composeMail({
+      from: FROM,
+      fromName: 'Test User',
+      to: 'alice@example.com',
+      subject: 'Hello',
+      text: 'Body text',
+    });
+
+    expect(composed.mail.from).toEqual({ name: 'Test User', address: FROM });
+    expect(composed.draft.from).toBe(`Test User <${FROM}>`);
+    expect(extractMimeHeaders(await renderMime(composed.mail))).toContain(`From: Test User <${FROM}>`);
+  });
+
+  it('quotes a display name that contains specials and rejects line breaks', async () => {
+    expect(formatFromHeader(FROM, 'Doe, John')).toBe(`"Doe, John" <${FROM}>`);
+    expect(formatFromHeader(FROM, '  ')).toBe(FROM);
+    expect(formatFromHeader(FROM)).toBe(FROM);
+
+    await expect(
+      composeMail({ from: FROM, fromName: 'Me\r\nBcc: evil@example.com', to: 'a@b.com', subject: 's', text: 't' }),
+    ).rejects.toThrow(/fromName must not contain line breaks/);
+  });
+
   it('carries cc, bcc and html', async () => {
     const composed = await composeMail({
       from: FROM,
@@ -174,7 +199,7 @@ describe('prepareAttachments', () => {
   let dir: string;
 
   beforeEach(async () => {
-    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'netease-163-compose-'));
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'generic-mail-compose-'));
   });
 
   afterEach(async () => {
@@ -233,7 +258,7 @@ describe('renderMime', () => {
   let dir: string;
 
   beforeEach(async () => {
-    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'netease-163-mime-'));
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'generic-mail-mime-'));
   });
 
   afterEach(async () => {

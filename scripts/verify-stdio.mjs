@@ -7,20 +7,31 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const defaultEntry = path.join(projectRoot, 'dist', 'index.js');
 
+const EXPECTED_SERVER_NAME = 'generic-imap-smtp-mail';
+const EXPECTED_TOOLS = [
+  'list_inbox_messages',
+  'search_inbox',
+  'read_message',
+  'download_attachment',
+  'send_email',
+  'reply_email',
+];
+
+/** Environment without any mail configuration, so a probe can never use real credentials. */
 export function environmentWithoutCredentials(extra = {}) {
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
-    if (key.startsWith('NETEASE_163_')) {
+    if (key.startsWith('MAIL_') || key.startsWith('NETEASE_163_')) {
       delete env[key];
     }
   }
   return { ...env, ...extra };
 }
 
-export async function probeStdioServer({ entry = defaultEntry, env = {} } = {}) {
+export async function probeStdioServer({ entry = defaultEntry, env = {}, command, args } = {}) {
   const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [entry],
+    command: command ?? process.execPath,
+    args: args ?? [entry],
     env: environmentWithoutCredentials(env),
     stderr: 'pipe',
   });
@@ -28,7 +39,7 @@ export async function probeStdioServer({ entry = defaultEntry, env = {} } = {}) 
   const stderrChunks = [];
   transport.stderr?.on('data', (chunk) => stderrChunks.push(chunk));
 
-  const client = new Client({ name: 'netease-163-mail-verify', version: '0.1.0' });
+  const client = new Client({ name: 'generic-imap-smtp-mail-verify', version: '0.1.0' });
   await client.connect(transport);
   try {
     const serverInfo = client.getServerVersion();
@@ -66,22 +77,15 @@ async function main() {
   console.log(`stderr: ${result.stderr.trim()}`);
 
   const failures = [];
-  if (result.serverInfo?.name !== 'netease-163-mail') {
+  if (result.serverInfo?.name !== EXPECTED_SERVER_NAME) {
     failures.push('unexpected server name');
   }
-  for (const expected of [
-    'list_inbox_messages',
-    'search_inbox',
-    'read_message',
-    'download_attachment',
-    'send_email',
-    'reply_email',
-  ]) {
+  for (const expected of EXPECTED_TOOLS) {
     if (!names.includes(expected)) {
       failures.push(`missing tool ${expected}`);
     }
   }
-  if (result.withoutCredentials.isError !== true || !noCredentialsText.includes('NETEASE_163_EMAIL')) {
+  if (result.withoutCredentials.isError !== true || !noCredentialsText.includes('MAIL_EMAIL')) {
     failures.push('a tool call without credentials did not fail with a clear message');
   }
   if (result.dryRun.isError !== true) {

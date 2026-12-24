@@ -51,7 +51,7 @@ export function registerSendEmailTool(server: McpServer, deps: ToolDeps): void {
     {
       title: 'Send email',
       description:
-        'Send a new email through the 163 SMTP server. The From address is always the configured account. ' +
+        'Send a new email through the configured SMTP server. The From address is always the configured account. ' +
         'IMPORTANT: before calling with confirm=true you MUST first call with dry_run=true, show the full draft (every recipient ' +
         'including cc and bcc, the subject, the body and all attachments) to the user, and obtain the user\'s explicit confirmation ' +
         'to send. Never call with confirm=true without that confirmation, and never send automatically. With dry_run=true the ' +

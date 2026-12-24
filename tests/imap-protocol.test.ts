@@ -14,7 +14,7 @@ import {
   CHINESE_MESSAGE,
   PLAIN_MESSAGE,
 } from './helpers/fixtures.js';
-import { TEST_AUTH_CODE, TEST_EMAIL, makeConfig } from './helpers/mocks.js';
+import { TEST_EMAIL, TEST_PASSWORD, makeConfig } from './helpers/mocks.js';
 
 const MESSAGES: FakeMessage[] = [
   { uid: 101, flags: ['\\Seen'], internalDate: '15-Jan-2024 09:30:00 +0800', raw: PLAIN_MESSAGE },
@@ -38,6 +38,9 @@ const MESSAGES: FakeMessage[] = [
 const servers: FakeImapServer[] = [];
 const readers: ImapInboxReader[] = [];
 
+/** The fake server uses a self-signed certificate, so the test client accepts it explicitly. */
+const TEST_TLS_OVERRIDES = { tls: { rejectUnauthorized: false } } as const;
+
 async function startServer(options: FakeImapOptions = {}): Promise<FakeImapServer> {
   const server = await FakeImapServer.start({ messages: MESSAGES, ...options });
   servers.push(server);
@@ -45,9 +48,9 @@ async function startServer(options: FakeImapOptions = {}): Promise<FakeImapServe
 }
 
 async function connect(server: FakeImapServer): Promise<ImapInboxReader> {
-  const reader = await ImapInboxReader.connect(
-    makeConfig({ imap: { host: '127.0.0.1', port: server.port, secure: false } }),
-  );
+  const reader = await ImapInboxReader.connect(makeConfig({ imap: { host: '127.0.0.1', port: server.port, secure: false } }), {
+    ...TEST_TLS_OVERRIDES,
+  });
   readers.push(reader);
   return reader;
 }
@@ -74,14 +77,14 @@ afterEach(async () => {
 });
 
 describe('ImapInboxReader against a scripted IMAP server', () => {
-  it('logs in with the authorization code, sends ID after login and opens INBOX read-only', async () => {
+  it('logs in with the password, sends ID after login and opens INBOX read-only', async () => {
     const server = await startServer();
     const reader = await connect(server);
     await reader.list({ limit: 1, offset: 0 });
     await reader.close();
 
     const names = server.commandNames();
-    expect(server.loginCredentials).toEqual({ user: TEST_EMAIL, pass: TEST_AUTH_CODE });
+    expect(server.loginCredentials).toEqual({ user: TEST_EMAIL, pass: TEST_PASSWORD });
     expect(names).toContain('LOGIN');
     expect(names).toContain('ID');
     expect(names).toContain('EXAMINE');
@@ -104,6 +107,35 @@ describe('ImapInboxReader against a scripted IMAP server', () => {
     const examine = server.findCommands('EXAMINE');
     expect(examine).toHaveLength(1);
     expect(examine[0]!.args[0]).toBe('INBOX');
+  });
+
+  it('upgrades a cleartext port with STARTTLS before it logs in', async () => {
+    const server = await startServer();
+    const reader = await connect(server);
+    await reader.close();
+
+    const names = server.commandNames();
+    expect(names).toContain('STARTTLS');
+    expect(names.indexOf('STARTTLS')).toBeLessThan(names.indexOf('LOGIN'));
+    expect(server.startTlsUpgrades).toBe(1);
+  });
+
+  it('refuses to send credentials when the server does not offer STARTTLS', async () => {
+    const server = await startServer({ startTls: false });
+
+    await expect(connect(server)).rejects.toMatchObject({ code: 'IMAP_CONNECTION' });
+
+    expect(server.commandNames()).not.toContain('LOGIN');
+    expect(server.loginCredentials).toBeNull();
+    try {
+      await connect(server);
+      expect.unreachable('expected a TLS error');
+    } catch (error) {
+      const message = (error as Error).message;
+      expect(message).toContain('STARTTLS');
+      expect(message).toContain('MAIL_IMAP_TLS');
+      expect(message).not.toContain(TEST_PASSWORD);
+    }
   });
 
   it('never marks messages as seen: every fetch uses BODY.PEEK and nothing is stored', async () => {
@@ -255,7 +287,7 @@ describe('ImapInboxReader against a scripted IMAP server', () => {
   });
 
   it('omits the ID command when the server does not advertise ID', async () => {
-    const server = await startServer({ capabilities: ['IMAP4rev1', 'NAMESPACE'] });
+    const server = await startServer({ capabilities: ['IMAP4rev1', 'NAMESPACE', 'STARTTLS'] });
     const reader = await connect(server);
     const page = await reader.list({ limit: 1, offset: 0 });
 
@@ -263,7 +295,7 @@ describe('ImapInboxReader against a scripted IMAP server', () => {
     expect(server.commandNames()).not.toContain('ID');
   });
 
-  it('explains a 163 "Unsafe Login" rejection', async () => {
+  it('explains an "Unsafe Login" rejection generically', async () => {
     const server = await startServer({ requireId: true, idResponse: 'refuse' });
     const reader = await connect(server);
 
@@ -278,7 +310,7 @@ describe('ImapInboxReader against a scripted IMAP server', () => {
       expect(message).toContain('Unsafe Login');
       expect(message).toContain('IMAP ID');
       expect(message).toContain('客户端授权码');
-      expect(message).not.toContain(TEST_AUTH_CODE);
+      expect(message).not.toContain(TEST_PASSWORD);
     }
   });
 
@@ -292,15 +324,15 @@ describe('ImapInboxReader against a scripted IMAP server', () => {
     } catch (error) {
       const message = (error as Error).message;
       expect(message).toContain('客户端授权码');
-      expect(message).toContain('NETEASE_163_AUTH_CODE');
-      expect(message).not.toContain(TEST_AUTH_CODE);
+      expect(message).toContain('MAIL_PASSWORD');
+      expect(message).not.toContain(TEST_PASSWORD);
     }
   });
 
   it('explains a refused connection', async () => {
     const port = await closedPort();
     await expect(
-      ImapInboxReader.connect(makeConfig({ imap: { host: '127.0.0.1', port, secure: false } })),
+      ImapInboxReader.connect(makeConfig({ imap: { host: '127.0.0.1', port, secure: false } }), { ...TEST_TLS_OVERRIDES }),
     ).rejects.toMatchObject({ code: 'IMAP_CONNECTION' });
   });
 
@@ -325,8 +357,21 @@ describe('buildImapClientOptions', () => {
       disableCompression: true,
       disableAutoEnable: true,
       disableAutoIdle: true,
+      doSTARTTLS: false,
     });
     expect(options.clientInfo).toMatchObject({ name: IMAP_ID_FIELDS.name, version: IMAP_ID_FIELDS.version });
+  });
+
+  it('requires STARTTLS whenever the connection is not implicit TLS', () => {
+    const options = buildImapClientOptions({ host: 'imap.example.test', port: 143, secure: false }, 'name@example.test', 'code1234');
+    expect(options).toMatchObject({ secure: false, doSTARTTLS: true });
+  });
+
+  it('accepts explicit overrides', () => {
+    const options = buildImapClientOptions({ host: '127.0.0.1', port: 143, secure: false }, 'name@example.test', 'code1234', {
+      tls: { rejectUnauthorized: false },
+    });
+    expect(options.tls).toEqual({ rejectUnauthorized: false });
   });
 });
 
@@ -340,6 +385,7 @@ describe('mapImapError', () => {
     expect(mapImapError({ code: 'GREETING_TIMEOUT' }, endpoint).code).toBe('IMAP_TIMEOUT');
     expect(mapImapError({ message: 'self-signed certificate in chain' }, endpoint).code).toBe('IMAP_CONNECTION');
     expect(mapImapError({ code: 'NoConnection' }, endpoint).code).toBe('IMAP_CONNECTION');
+    expect(mapImapError({ message: 'Server does not support STARTTLS', tlsFailed: true }, endpoint).code).toBe('IMAP_CONNECTION');
     expect(mapImapError({ responseText: 'NO [SERVERBUG] something' }, endpoint).code).toBe('IMAP_COMMAND');
   });
 

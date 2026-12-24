@@ -9,12 +9,12 @@ import { replyEmail } from '../src/tools/reply-email.js';
 import { sendEmail } from '../src/tools/send-email.js';
 import { FakeSmtpServer } from './helpers/fake-smtp-server.js';
 import { PLAIN_MESSAGE } from './helpers/fixtures.js';
-import { MockReader, TEST_AUTH_CODE, TEST_EMAIL, makeConfig, makeDeps, rawSummary, resultJson } from './helpers/mocks.js';
+import { MockReader, TEST_PASSWORD, TEST_EMAIL, makeConfig, makeDeps, rawSummary, resultJson } from './helpers/mocks.js';
 
 const sinks: FakeSmtpServer[] = [];
 const tempDirs: string[] = [];
 
-async function startSink(pass: string = TEST_AUTH_CODE): Promise<FakeSmtpServer> {
+async function startSink(pass: string = TEST_PASSWORD): Promise<FakeSmtpServer> {
   const sink = await FakeSmtpServer.start({ user: TEST_EMAIL, pass });
   sinks.push(sink);
   return sink;
@@ -81,7 +81,7 @@ describe('SMTP delivery against a loopback sink', () => {
     expect(body.message_id).toMatch(/@163\.com>$/);
 
     expect(sink.connectionCount).toBe(1);
-    expect(sink.authAttempts).toEqual([{ mechanism: 'PLAIN', user: TEST_EMAIL, pass: TEST_AUTH_CODE }]);
+    expect(sink.authAttempts).toEqual([{ mechanism: 'PLAIN', user: TEST_EMAIL, pass: TEST_PASSWORD }]);
     expect(sink.messages).toHaveLength(1);
 
     const captured = sink.messages[0]!;
@@ -98,10 +98,27 @@ describe('SMTP delivery against a loopback sink', () => {
     expect(captured.data).toContain('<p>HTML body line.</p>');
   });
 
+  it('sends the configured display name in the From header', async () => {
+    const sink = await startSink();
+    const deps = loopbackDeps(sink);
+    deps.getConfig = () => ({ ...loopbackConfig(sink), fromName: 'Test User' });
+
+    const body = resultJson<{ sent: boolean; draft: { from: string } }>(
+      await sendEmail(
+        { to: 'alice@example.com', subject: 'Named sender', text: 'Body', dry_run: false, confirm: true, include_raw_mime: false },
+        deps,
+      ),
+    );
+
+    expect(body.sent).toBe(true);
+    expect(body.draft.from).toBe(`Test User <${TEST_EMAIL}>`);
+    expect(sink.messages[0]!.data).toContain(`From: Test User <${TEST_EMAIL}>`);
+  });
+
   it('delivers attachments', async () => {
     const sink = await startSink();
     const deps = loopbackDeps(sink);
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'netease-163-smtp-'));
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'generic-mail-smtp-'));
     tempDirs.push(dir);
     const file = path.join(dir, 'notes.txt');
     await fs.writeFile(file, 'attached file content');
@@ -197,7 +214,7 @@ describe('buildSmtpTransportOptions', () => {
       port: 465,
       secure: true,
       requireTLS: false,
-      auth: { user: TEST_EMAIL, pass: TEST_AUTH_CODE },
+      auth: { user: TEST_EMAIL, pass: TEST_PASSWORD },
     });
 
     const starttls = buildSmtpTransportOptions(makeConfig({ smtp: { host: 'smtp.163.com', port: 587, secure: false } }));
@@ -216,8 +233,8 @@ describe('mapSmtpError', () => {
   });
 
   it('never includes the password in a mapped message', () => {
-    const mapped = mapSmtpError({ code: 'EAUTH', responseCode: 535, message: `Invalid login for ${TEST_AUTH_CODE}` }, endpoint);
-    expect(mapped.message).not.toContain(TEST_AUTH_CODE);
+    const mapped = mapSmtpError({ code: 'EAUTH', responseCode: 535, message: `Invalid login for ${TEST_PASSWORD}` }, endpoint);
+    expect(mapped.message).not.toContain(TEST_PASSWORD);
     expect(mapped.message).toContain('客户端授权码');
   });
 });

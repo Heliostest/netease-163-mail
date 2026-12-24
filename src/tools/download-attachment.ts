@@ -91,7 +91,7 @@ export function registerDownloadAttachmentTool(server: McpServer, deps: ToolDeps
       title: 'Download attachment',
       description:
         'Download one attachment of an INBOX message to a local file. Identify the attachment by attachment_index (as listed by ' +
-        'read_message) or by filename. The file is written under the attachment directory (NETEASE_163_ATTACHMENT_DIR, default ' +
+        'read_message) or by filename. The file is written under the attachment directory (MAIL_ATTACHMENT_DIR, default ' +
         '<project>/downloads) with a sanitized filename that cannot escape that directory; an existing file is kept and a numeric ' +
         'suffix is added unless overwrite is true. Returns the saved path and size. Downloading does not mark the message as read.',
       inputSchema: downloadAttachmentInputSchema,

@@ -46,7 +46,7 @@ describe('MCP server over an in-memory transport', () => {
       expect(tool.inputSchema.type).toBe('object');
     }
 
-    expect(client.getServerVersion()).toEqual({ name: 'netease-163-mail', version: '0.1.0' });
+    expect(client.getServerVersion()).toEqual({ name: 'generic-imap-smtp-mail', version: '0.2.0' });
   });
 
   it('marks read-only tools and describes the confirmation rule on the send tools', async () => {
@@ -104,14 +104,14 @@ describe('MCP server over an in-memory transport', () => {
   it('returns a clear error result when credentials are missing', async () => {
     const configError = new MailMcpError(
       'CONFIG',
-      `Missing required environment variable(s): ${ENV_VARS.email}, ${ENV_VARS.authCode}.`,
+      `Missing required environment variable(s): ${ENV_VARS.email}, ${ENV_VARS.password}.`,
     );
     const client = await connect(makeDeps({ configError }));
 
     const result = await client.callTool({ name: 'list_inbox_messages', arguments: {} });
     expect(result.isError).toBe(true);
     expect(resultText(result as never)).toContain(ENV_VARS.email);
-    expect(resultText(result as never)).toContain(ENV_VARS.authCode);
+    expect(resultText(result as never)).toContain(ENV_VARS.password);
   });
 
   it('refuses to send without confirmation through the protocol', async () => {

@@ -1,9 +1,13 @@
 node_modules/
 dist/
 downloads/
-*.log
-.env
-.env.*
 
+# Logs and run artifacts
+*.log
 opencode-run.jsonl
 opencode-run.err
+review-*.log
+
+# Secrets
+.env
+.env.*

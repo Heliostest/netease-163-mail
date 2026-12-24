@@ -1,0 +1,109 @@
+{
+  "name": "generic-imap-smtp-mail",
+  "displayName": "Generic IMAP/SMTP Mail",
+  "description": "Read the INBOX over IMAP and send mail over SMTP for any provider (163, 126, yeah.net, QQ, Gmail, Outlook/Office365, iCloud, Yahoo, self-hosted). Reading never marks mail as read and sending always requires an explicit confirmation.",
+  "version": "0.2.0",
+  "author": {
+    "name": "Heliostest"
+  },
+  "keywords": [
+    "email",
+    "mail",
+    "imap",
+    "smtp",
+    "inbox",
+    "mcp"
+  ],
+  "mcpServers": "./mcp.json",
+  "skills": "./skills/",
+  "variables": {
+    "type": "object",
+    "properties": {
+      "MAIL_EMAIL": {
+        "type": "string",
+        "title": "Mailbox address",
+        "description": "Full email address / login username of the mailbox, for example name@163.com. MAIL_USERNAME is accepted as an alias."
+      },
+      "MAIL_PASSWORD": {
+        "type": "string",
+        "title": "Mailbox password",
+        "description": "Password, client authorization code (客户端授权码) or app password used for IMAP/SMTP. It is not necessarily the webmail login password."
+      },
+      "MAIL_PROVIDER": {
+        "type": "string",
+        "title": "Provider preset",
+        "description": "Optional provider preset: 163, 126, yeah, qq, gmail, outlook, icloud, yahoo. Leave it unset to infer the provider from the email domain.",
+        "enum": [
+          "163",
+          "126",
+          "yeah",
+          "qq",
+          "gmail",
+          "outlook",
+          "icloud",
+          "yahoo"
+        ]
+      },
+      "MAIL_FROM_NAME": {
+        "type": "string",
+        "title": "From display name",
+        "description": "Optional display name used in the From header when sending."
+      },
+      "MAIL_IMAP_HOST": {
+        "type": "string",
+        "title": "IMAP host",
+        "description": "Optional IMAP host override. Defaults to the provider preset; required when no preset applies."
+      },
+      "MAIL_IMAP_PORT": {
+        "type": "string",
+        "title": "IMAP port",
+        "description": "Optional IMAP port override, for example 993 (implicit TLS) or 143 (STARTTLS)."
+      },
+      "MAIL_IMAP_TLS": {
+        "type": "string",
+        "title": "IMAP TLS",
+        "description": "Optional IMAP TLS override: true/false, 1/0 or yes/no. true means implicit TLS on connect, false means STARTTLS is required.",
+        "enum": [
+          "true",
+          "false",
+          "1",
+          "0",
+          "yes",
+          "no"
+        ]
+      },
+      "MAIL_SMTP_HOST": {
+        "type": "string",
+        "title": "SMTP host",
+        "description": "Optional SMTP host override. Defaults to the provider preset; required when no preset applies."
+      },
+      "MAIL_SMTP_PORT": {
+        "type": "string",
+        "title": "SMTP port",
+        "description": "Optional SMTP port override, for example 465 (implicit TLS) or 587 (STARTTLS)."
+      },
+      "MAIL_SMTP_TLS": {
+        "type": "string",
+        "title": "SMTP TLS",
+        "description": "Optional SMTP TLS override: true/false, 1/0 or yes/no. true means implicit TLS on connect, false means STARTTLS is required.",
+        "enum": [
+          "true",
+          "false",
+          "1",
+          "0",
+          "yes",
+          "no"
+        ]
+      },
+      "MAIL_ATTACHMENT_DIR": {
+        "type": "string",
+        "title": "Attachment directory",
+        "description": "Optional directory that download_attachment writes to. Defaults to <plugin root>/downloads."
+      }
+    },
+    "required": [
+      "MAIL_EMAIL",
+      "MAIL_PASSWORD"
+    ]
+  }
+}
